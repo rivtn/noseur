@@ -66,6 +66,8 @@ class PopoverComponent extends React.Component<PopoverProps, PopoverState> {
     transitionNodeRef: React.RefObject<HTMLDivElement | null>;
     windowResizeListener: ((event: Event) => void) | undefined;
     documentClickListener: ((event: Event) => void) | undefined;
+    documentPointerDownListener: ((event: Event) => void) | undefined;
+    pointerDownInside: boolean = false;
 
     constructor(props: PopoverProps) {
         super(props);
@@ -99,6 +101,9 @@ class PopoverComponent extends React.Component<PopoverProps, PopoverState> {
     }
 
     componentWillUnmount() {
+        this.unbindDocumentClickListener();
+        this.unbindScrollListener();
+        this.unbindResizeListener();
         ObjectHelper.resolveManageRef(this, null);
     }
 
@@ -112,6 +117,7 @@ class PopoverComponent extends React.Component<PopoverProps, PopoverState> {
     }
 
     onEntered() {
+        if (this.internalElement) this.hostRectBeforeRerendering = this.internalElement.getBoundingClientRect();
         const elementToReceiveOpenFocus = this.props.onOpenFocusRef?.current as any;
         if (elementToReceiveOpenFocus && TypeChecker.isFunction(elementToReceiveOpenFocus?.focus)) {
             elementToReceiveOpenFocus.focus();
@@ -156,7 +162,20 @@ class PopoverComponent extends React.Component<PopoverProps, PopoverState> {
         return target && target != eventTarget && target.isSameNode && !(target.isSameNode(eventTarget) || target.contains(eventTarget));
     }
 
+    isEventInside(event: Event) {
+        const element = this.internalElement;
+        if (!element) return false;
+        const target = event.target as Node | null;
+        if (target && (element === target || element.contains(target))) return true;
+        const path = typeof (event as any).composedPath === "function" ? (event as any).composedPath() : [];
+        return path.includes(element);
+    }
+
     isOutsideClicked(event: Event) {
+        if (this.pointerDownInside || this.isEventInside(event)) {
+            if (this.internalElement) this.hostRectBeforeRerendering = this.internalElement.getBoundingClientRect();
+            return !!this.props.dismissOnClick;
+        }
         if (this.props.outsideClickLogic === "elemental") {
             const target = event.target;
             return this.props.dismissOnClick || (this.internalElement && !(this.internalElement.isSameNode(target) || this.internalElement.contains(target)));
@@ -176,7 +195,14 @@ class PopoverComponent extends React.Component<PopoverProps, PopoverState> {
     bindDocumentClickListener() {
         if (this.documentClickListener || this.props.notDismissable) return;
         const elementToReceiveOpenFocus = this.props.onOpenFocusRef?.current as any;
+        this.documentPointerDownListener = (event: Event) => {
+            this.pointerDownInside = this.isEventInside(event);
+        };
+        document.addEventListener('pointerdown', this.documentPointerDownListener, true);
         this.documentClickListener = (event: Event) => {
+            const pointerDownInside = this.pointerDownInside;
+            this.pointerDownInside = false;
+            if (pointerDownInside && !this.props.dismissOnClick) return;
             if (!this.state.sticky && this.isNotToggleElement(event) && this.isOutsideClicked(event)) {
                 if (this.props.trapFocus && TypeChecker.isFunction(elementToReceiveOpenFocus?.focus)) {
                     elementToReceiveOpenFocus.focus();
@@ -190,6 +216,9 @@ class PopoverComponent extends React.Component<PopoverProps, PopoverState> {
     }
 
     unbindDocumentClickListener() {
+        if (this.documentPointerDownListener) document.removeEventListener('pointerdown', this.documentPointerDownListener, true);
+        this.documentPointerDownListener = undefined;
+        this.pointerDownInside = false;
         if (!this.documentClickListener) return;
         document.removeEventListener('click', this.documentClickListener);
         this.documentClickListener = undefined;

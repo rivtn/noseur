@@ -91,18 +91,16 @@ class ColorSliderComponent extends React.Component<ColorSliderProps, ColorSlider
 
     async onHandleDrag(evt?: DragSensorEvent) {
         const { event } = evt! as any;
-        setTimeout(() => {
-            let position = (event[this.cachedAttrs.page] !== undefined ? event[this.cachedAttrs.page] : ((event as any).changedTouches !== undefined ? (event as any).changedTouches[0][this.cachedAttrs.page] : 0));
-            const topOrLeft = (this.cachedAttrs.rect[this.cachedAttrs.topLeft] ?? 0) + (window[this.cachedAttrs.scrollXy] ?? (document.documentElement as any)[this.cachedAttrs.scrollTl] ?? (document.body as any)[this.cachedAttrs.scrollTl] ?? 0);
-            const hsb = ColorHelper.normalizeHsB({
-                s: this.hsb.s,
-                b: this.hsb.b,
-                h: Math.floor((360 * (Math.max(0, Math.min(224, position - topOrLeft)))) / 224),
-            });
-            const eventValue = { color: ColorHelper.hsbToColor(hsb, this.alpha)!, previousColor: ColorHelper.hsbToColor(this.hsb, this.alpha) };
-            if ((this.props.onSelectColor && this.props.onSelectColor(eventValue) === true)) return;
-            this.hsb = hsb;
-        }, 100);
+        let position = (event[this.cachedAttrs.page] !== undefined ? event[this.cachedAttrs.page] : ((event as any).changedTouches !== undefined ? (event as any).changedTouches[0][this.cachedAttrs.page] : 0));
+        const topOrLeft = (this.cachedAttrs.rect[this.cachedAttrs.topLeft] ?? 0) + (window[this.cachedAttrs.scrollXy] ?? (document.documentElement as any)[this.cachedAttrs.scrollTl] ?? (document.body as any)[this.cachedAttrs.scrollTl] ?? 0);
+        const hsb = ColorHelper.normalizeHsB({
+            s: this.hsb.s,
+            b: this.hsb.b,
+            h: Math.floor((360 * (Math.max(0, Math.min(224, position - topOrLeft)))) / 224),
+        });
+        const eventValue = { color: ColorHelper.hsbToColor(hsb, this.alpha)!, previousColor: ColorHelper.hsbToColor(this.hsb, this.alpha) };
+        if ((this.props.onSelectColor && this.props.onSelectColor(eventValue) === true)) return;
+        this.hsb = hsb;
     }
 
     renderRange() {

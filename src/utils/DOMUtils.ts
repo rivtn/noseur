@@ -405,10 +405,9 @@ export const DOMHelper = {
 		return el.parentNode;
 	},
 
-	elementRelativeAndAbsolutePositions(el: HTMLElement, evt: { clientX: number; clientY: number; }, boundToParent?: boolean | Bound, allowedOverflow: number = 0, direction: Direction = Direction.ALL, ceiling?: Ceiling) {
-		const parent = DOMHelper.elementParent(el);
+	elementRelativeAndAbsolutePositions(el: HTMLElement, evt: { clientX: number; clientY: number; }, boundToParent?: boolean | Bound, allowedOverflow: number = 0, direction: Direction = Direction.ALL, ceiling?: Ceiling, cachedParentRect?: { x: number; y: number; width: number; height: number; top: number; left: number; }) {
 		const rect = DOMHelper.getElementRectWithOffset(el);
-		const parentRect = DOMHelper.getElementRectWithOffset(parent as any);
+		const parentRect = cachedParentRect ?? DOMHelper.getElementRectWithOffset(DOMHelper.elementParent(el) as any);
 
 		const scrollY = window.scrollY ?? document.documentElement.scrollTop ?? document.body.scrollTop ?? 0;
 		const scrollX = window.scrollX ?? document.documentElement.scrollLeft ?? document.body.scrollLeft ?? 0;
@@ -579,43 +578,57 @@ export const DOMHelper = {
 		if (newWindow) newWindow.opener = null;
 	},
 
-    updateSearchParam(setSearchParams: SetURLSearchParams | URLSearchParams, key: string, value: URLSearchParamsValue, cb?: Function) {
-        const fun = (prev: URLSearchParams) => {
+    applySearchParams(params: URLSearchParams, values: NoseurObject<URLSearchParamsValue>) {
+        for (const [key, value] of Object.entries(values)) {
             if (value === undefined || value === null) {
-                prev.delete(key);
+                params.delete(key);
             } else if (Array.isArray(value)) {
-                prev.delete(key);
-                for (const v of value) prev.append(key, `${v}`);
+                params.delete(key);
+                for (const v of value) params.append(key, `${v}`);
             } else {
-                prev.set(key, `${value}`);
+                params.set(key, `${value}`);
             }
-            return prev;
+        }
+        return params;
+    },
+
+    searchParamsMatch(params: URLSearchParams, values: NoseurObject<URLSearchParamsValue>) {
+        return Object.entries(values).every(([key, value]) => {
+            if (value === undefined || value === null) return !params.has(key);
+            if (Array.isArray(value)) {
+                const current = params.getAll(key);
+                return current.length === value.length && value.every((v, index) => current[index] === `${v}`);
+            }
+            return params.get(key) === `${value}`;
+        });
+    },
+
+    whenSearchParamsMatch(values: NoseurObject<URLSearchParamsValue>, cb: Function, maxFrames: number = 120) {
+        if (typeof window === "undefined") return;
+        let frames = 0;
+        const check = () => {
+            if (DOMHelper.searchParamsMatch(new URLSearchParams(window.location.search), values)) {
+                cb();
+                return;
+            }
+            if (++frames < maxFrames) requestAnimationFrame(check);
         };
-        if (setSearchParams instanceof URLSearchParams) fun(setSearchParams);
-        else setSearchParams(fun);
-        cb?.();
+        check();
+    },
+
+    updateSearchParam(setSearchParams: SetURLSearchParams | URLSearchParams, key: string, value: URLSearchParamsValue, cb?: Function) {
+        DOMHelper.updateSearchParams(setSearchParams, { [key]: value }, cb);
     },
 
     updateSearchParams(setSearchParams: SetURLSearchParams | URLSearchParams, values: NoseurObject<URLSearchParamsValue>, cb?: Function) {
-        const entries = Object.entries(values);
-        const fun = (prev: URLSearchParams) => {
-            for (const [key, value] of entries) {
-                if (value === undefined || value === null) {
-                    prev.delete(key);
-                } else if (Array.isArray(value)) {
-                    prev.delete(key);
-                    for (const v of value) prev.append(key, `${v}`);
-                } else {
-                    prev.set(key, `${value}`);
-                }
-            };
-            return prev;
-        };
-        if (setSearchParams instanceof URLSearchParams) fun(setSearchParams);
-        else setSearchParams(fun);
-        cb?.();
+        if (setSearchParams instanceof URLSearchParams) {
+            DOMHelper.applySearchParams(setSearchParams, values);
+            if (cb && DOMHelper.searchParamsMatch(setSearchParams, values)) cb();
+            return;
+        }
+        setSearchParams((prev: URLSearchParams) => DOMHelper.applySearchParams(prev, values));
+        if (cb) DOMHelper.whenSearchParamsMatch(values, cb);
     },
-
 };
 
 export const ScrollHandler = {

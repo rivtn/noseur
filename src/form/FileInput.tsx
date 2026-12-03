@@ -7,11 +7,12 @@ import { Classname } from "../utils/Classname";
 import { Alignment } from "../constants/Alignment";
 import { ObjectHelper } from "../utils/ObjectHelper";
 import { Orientation } from "../constants/Orientation";
-import { DOMHelper, ObserverHandler } from "../utils/DOMUtils";
 import { NoseurElement, NoseurObject } from "../constants/Types";
 import { Button, ButtonManageRef, ButtonProps, buildButtonControl } from "./Button";
 import { ComponentBaseProps, ComponentElementBasicAttributes } from "../core/ComponentBaseProps";
 import { FileHelper } from "../utils/FileHelper";
+import { Dialog, DialogProps } from "../overlay/Dialog";
+import { CropImage, CropImageDimension, CropImageProps, isCroppableImage, readImageDimension } from "../compose/exotic/CropImage";
 
 export enum FileInputMode {
     BUTTON,
@@ -75,6 +76,7 @@ export interface DragAndDropRefOptions {
 }
 
 export type FileInputDialogEventHandler = (event: any) => void;
+export type FileInputCropEventHandler = (file: File, cropped?: File) => void;
 export type FileInputValidationHandler = (file: File) => string;
 export type FileInputSelectFileHandler = (files: File[]) => void;
 export type FileInputDragEventHandler = (event: DragEvent) => boolean;
@@ -122,9 +124,13 @@ export interface FileInputProps extends ComponentBaseProps<HTMLInputElement, Fil
     concatNewFile: boolean;
     orientation: Orientation;
     controlIsManaged: boolean;
-    previewType: FileInputPreviewType;
+    keepUncroppedFile: boolean;
+    dimension: CropImageDimension;
     buttonProps: Partial<ButtonProps>;
+    previewType: FileInputPreviewType;
     relayToAttachFileInputOnly: boolean;
+    cropDialogProps: Partial<DialogProps>;
+    cropImageProps: Partial<CropImageProps>;
     elementProps: Partial<NoseurObject<any>>;
     clearControl: Partial<ButtonProps> | NoseurElement;
     selectControl: Partial<ButtonProps> | NoseurElement;
@@ -151,11 +157,16 @@ export interface FileInputProps extends ComponentBaseProps<HTMLInputElement, Fil
     headerTemplate: FileInputFixtureTemplateHandler;
     footerTemplate: FileInputFixtureTemplateHandler;
     onValidationFail: FileInputValidationEventHandler;
+    onCropImage: FileInputCropEventHandler;
+    onCropCancel: FileInputCropEventHandler;
 }
 
 interface FileInputState {
     files: File[];
     maxFileSizeHumanReadable: string;
+    cropKey: number;
+    cropVisible: boolean;
+    cropFile: File | null;
 }
 
 class FileInputComponent extends React.Component<FileInputProps, FileInputState> {
@@ -189,8 +200,14 @@ class FileInputComponent extends React.Component<FileInputProps, FileInputState>
 
     state: FileInputState = {
         files: ObjectHelper.clone(this.props.defaultFiles),
-        maxFileSizeHumanReadable: FileHelper.humanFileSize(this.props.maxFileSize, true)
+        maxFileSizeHumanReadable: FileHelper.humanFileSize(this.props.maxFileSize, true),
+        cropKey: 0,
+        cropFile: null,
+        cropVisible: false,
     };
+
+    cropResult: File | null = null;
+    cropResolver: ((file: File | null) => void) | null = null;
 
     componentUnmounted: boolean = false;
     buttonManagerRef: ButtonManageRef | undefined;
@@ -198,7 +215,6 @@ class FileInputComponent extends React.Component<FileInputProps, FileInputState>
     internalInputElement: HTMLInputElement | undefined;
     internalCompoundElement: HTMLDivElement | undefined;
     internalListenersGarbageCollection: NoseurObject<any>[] = [];
-    internalResizeObserverEventHandler: ((entries: any) => void) | undefined;
 
     constructor(props: FileInputProps) {
         super(props);
@@ -209,6 +225,9 @@ class FileInputComponent extends React.Component<FileInputProps, FileInputState>
         this.onDragOver = this.onDragOver.bind(this);
         this.onDragBegin = this.onDragBegin.bind(this);
         this.onDragComplete = this.onDragComplete.bind(this);
+        this.onCropConfirm = this.onCropConfirm.bind(this);
+        this.onCropCancel = this.onCropCancel.bind(this);
+        this.onCropDialogHide = this.onCropDialogHide.bind(this);
         this.onControlClick = this.onControlClick.bind(this);
         this.destroyElementsListeners = this.destroyElementsListeners.bind(this);
         this.initializeElementsListeners = this.initializeElementsListeners.bind(this);
@@ -246,13 +265,6 @@ class FileInputComponent extends React.Component<FileInputProps, FileInputState>
         this.props.onMount && this.props.onMount((e) => this.onControlClick(ControlType.SELECT, e), this.onDrop, this.onDragOver);
         this.initializeElementsListeners();
         this.componentUnmounted = true;
-        this.rePositionControl();
-    }
-
-    rePositionControl() {
-        if (!this.internalControlElement || !this.internalCompoundElement || !this.props.attrsRelay.control
-            || !this.props.attrsRelay.control.alignment) return;
-        DOMHelper.alignChildToParent(this.internalCompoundElement, this.internalControlElement, this.props.attrsRelay.control.alignment);
     }
 
     componentWillUnmount(): void {
@@ -261,10 +273,6 @@ class FileInputComponent extends React.Component<FileInputProps, FileInputState>
         this.props.onUnMount && this.props.onUnMount((e) => this.onControlClick(ControlType.SELECT, e), this.onDrop, this.onDragOver);
         ObjectHelper.resolveManageRef(this, null);
         this.destroyElementsListeners();
-        if (this.internalResizeObserverEventHandler) {
-            ObserverHandler.unobserve("resize", this.internalResizeObserverEventHandler);
-            this.internalResizeObserverEventHandler = undefined;
-        }
     }
 
     initializeElementsListeners() {
@@ -306,12 +314,6 @@ class FileInputComponent extends React.Component<FileInputProps, FileInputState>
                 }
                 if ((++count) >= dragAndDropRefOptions.count!) clearInterval(interval);
             }, dragAndDropRefOptions.interval);
-        }
-        if (!this.internalResizeObserverEventHandler) {
-            this.internalResizeObserverEventHandler = (_) => {
-                this.rePositionControl();
-            };
-            ObserverHandler.observe("resize", this.internalResizeObserverEventHandler);
         }
     }
 
@@ -364,8 +366,8 @@ class FileInputComponent extends React.Component<FileInputProps, FileInputState>
         this.onSelectFiles(event.target.files);
     }
 
-    onSelectFiles(fileList: FileList) {
-        const files: File[] = this.props.concatNewFile ? this.state.files : [];
+    async onSelectFiles(fileList: FileList) {
+        const accepted: File[] = [];
         Array.from(fileList).forEach(file => {
             let errorMessage;
             if (this.props.maxFileSize && file.size > this.props.maxFileSize) {
@@ -376,13 +378,89 @@ class FileInputComponent extends React.Component<FileInputProps, FileInputState>
             if (errorMessage && (this.props.onValidationFail && this.props.onValidationFail(file, errorMessage))) {
                 return;
             }
-            files.push(file);
+            accepted.push(file);
         });
-        if (!files.length) return;
+        if (!accepted.length) return;
+        const fitted = this.props.dimension ? await this.fitFilesToDimension(accepted) : accepted;
+        if (!fitted.length) return;
+        const files: File[] = this.props.concatNewFile ? [...this.state.files, ...fitted] : fitted;
         this.props.attachFileInputManageRef?.current?.changeFiles(files);
         if (this.props.relayToAttachFileInputOnly) return;
         this.props.onSelectFiles && this.props.onSelectFiles(files);
         this.setState({ files });
+    }
+
+    requiresCrop(dimension: CropImageDimension | null) {
+        const target = this.props.dimension;
+        if (!target || !dimension) return false;
+        return dimension.width !== target.width || dimension.height !== target.height;
+    }
+
+    async fitFilesToDimension(files: File[]) {
+        const fitted: File[] = [];
+        for (const file of files) {
+            if (!isCroppableImage(file) || !this.requiresCrop(await readImageDimension(file))) {
+                fitted.push(file);
+                continue;
+            }
+            const cropped = await this.requestCrop(file);
+            if (cropped) {
+                fitted.push(cropped);
+                this.props.onCropImage?.(file, cropped);
+                continue;
+            }
+            this.props.onCropCancel?.(file);
+            if (this.props.keepUncroppedFile) fitted.push(file);
+        }
+        return fitted;
+    }
+
+    requestCrop(file: File): Promise<File | null> {
+        return new Promise((resolve) => {
+            this.cropResult = null;
+            this.cropResolver = resolve;
+            this.setState((state) => ({ cropFile: file, cropVisible: true, cropKey: state.cropKey + 1 }));
+        });
+    }
+
+    onCropConfirm(file: File) {
+        this.cropResult = file;
+        this.setState({ cropVisible: false });
+    }
+
+    onCropCancel() {
+        this.cropResult = null;
+        this.setState({ cropVisible: false });
+    }
+
+    onCropDialogHide() {
+        const resolve = this.cropResolver;
+        const result = this.cropResult;
+        this.cropResolver = null;
+        this.cropResult = null;
+        this.setState({ cropVisible: false, cropFile: null });
+        this.props.cropDialogProps?.onHide?.();
+        resolve?.(result);
+    }
+
+    buildCropDialog() {
+        if (!this.props.dimension) return null;
+        const dialogProps = this.props.cropDialogProps ?? {};
+        const cropImageProps = this.props.cropImageProps ?? {};
+        return (<Dialog notClosable dismissibleModal={false} {...dialogProps} visible={this.state.cropVisible} onHide={this.onCropDialogHide}
+            className={Classname.build(dialogProps.className, "noseur-dialog-file-input-crop")}>
+            {this.state.cropFile && (<CropImage key={this.state.cropKey} scheme={this.props.scheme} {...cropImageProps}
+                src={this.state.cropFile} width={this.props.dimension.width} height={this.props.dimension.height}
+                onCrop={(file) => {
+                    if (cropImageProps.onCrop?.(file) === true) return true;
+                    this.onCropConfirm(file);
+                    return false;
+                }}
+                onCancel={() => {
+                    cropImageProps.onCancel?.();
+                    this.onCropCancel();
+                }} />)}
+        </Dialog>);
     }
 
     onControlClick(type: ControlType, event?: Event) {
@@ -406,7 +484,7 @@ class FileInputComponent extends React.Component<FileInputProps, FileInputState>
     buildInput() {
         const style = this.props.mode === FileInputMode.ELEMENT ? null : { display: "none" };
         const eventProps = ObjectHelper.extractEventProps(this.props, [
-            "onMount", "onAction", "onRemoveFile", "onBeforeDrop", "onSelectFiles",
+            "onMount", "onAction", "onRemoveFile", "onBeforeDrop", "onSelectFiles", "onCropImage", "onCropCancel",
             "onCancelDialog", "onConfirmDialog", "onValidationFail", "onDragBegin", "onDragComplete"
         ]);
         const props: any = {
@@ -540,7 +618,10 @@ class FileInputComponent extends React.Component<FileInputProps, FileInputState>
     buildControl() {
         if (!this.props.control) return;
         const onClick = (this.props.controlIsManaged ? undefined : (e: any) => this.onControlClick(ControlType.SELECT, e));
-        const className = Classname.build("noseur-file-input-control", this.props.attrsRelay.control?.className);
+        const alignment = this.props.attrsRelay.control?.alignment;
+        const className = Classname.build("noseur-file-input-control", {
+            [`noseur-file-input-control-${alignment}`]: !!alignment,
+        }, this.props.attrsRelay.control?.className);
         return (<div ref={(r) => {
             this.internalControlElement = r
         }} onClick={onClick} className={className} style={this.props.attrsRelay.control?.style} id={this.props.attrsRelay.control?.id}>{this.props.control}</div>);
@@ -555,12 +636,14 @@ class FileInputComponent extends React.Component<FileInputProps, FileInputState>
         const previews = this.buildInputPreviews();
         const className = Classname.build("noseur-file-input", {
             "noseur-rounded-bd": this.props.rounded,
+            "noseur-file-input-has-control": !!control,
             "noseur-file-input-controlled": this.props.mode === FileInputMode.CONTROLLED
         }, this.props.className, (this.props.scheme ? `${this.props.scheme}-vars` : null));
         const previewsClassName = Classname.build("noseur-file-input-previews", this.props.attrsRelay.previews?.className, this.props.orientation === Orientation.HORIZONTAL ? "noseur-fl-d-r" : "noseur-fl-d-c");
 
-        if (this.props.mode === FileInputMode.ELEMENT) return input;
-        return (<div ref={(e: any) => {
+        const cropDialog = this.buildCropDialog();
+        if (this.props.mode === FileInputMode.ELEMENT) return (<>{input}{cropDialog}</>);
+        return (<><div ref={(e: any) => {
             if (!!this.internalCompoundElement && !e) this.componentWillUnmount();
             else if (this.componentUnmounted && !!e) this.componentDidMount();
             this.internalCompoundElement = e;
@@ -571,7 +654,7 @@ class FileInputComponent extends React.Component<FileInputProps, FileInputState>
             <div className={previewsClassName} style={this.props.attrsRelay.previews?.style}>{previews}</div>
             {control}
             {footer}
-        </div>);
+        </div>{cropDialog}</>);
     }
 
 }

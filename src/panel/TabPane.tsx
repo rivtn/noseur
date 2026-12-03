@@ -268,7 +268,7 @@ class TabPaneComponent extends React.Component<TabPaneProps, TabPaneState> {
             contents: [],
         };
         React.Children.forEach(this.props.children, (tab, index) => {
-            if (tab.type !== TabPanel) {
+            if (tab?.type !== TabPanel) {
                 result.headers.push(tab);
                 return;
             }

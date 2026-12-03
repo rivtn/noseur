@@ -36,6 +36,15 @@ export enum ColorPickerLayoutElement {
     ClearTransparentColorElement = "ClearTransparentColorElement",
 }
 
+export enum ColorPickerFormat {
+    HEX = "hex",
+    RGBA = "rgba",
+    HSL = "hsl",
+    CMYK = "cmyk",
+}
+
+export const ColorPickerFormats: ColorPickerFormat[] = [ColorPickerFormat.HEX, ColorPickerFormat.RGBA, ColorPickerFormat.HSL, ColorPickerFormat.CMYK];
+
 export enum ColorPickerLayout {
 
 }
@@ -61,25 +70,31 @@ export interface ColorPickerProps extends ComponentBaseProps<HTMLDivElement, Col
     modalVisible: boolean;
     selectedColors: Color[];
     type: ComponentRenderType;
+    colorFormat: ColorPickerFormat;
+    colorFormats: ColorPickerFormat[];
 
     onSelectColor: ColorEventHandler;
+    onColorFormatChange: (format: ColorPickerFormat) => void;
 }
 
 interface ColorPickerState {
     alpha: number;
     modalVisible: boolean;
     selectedColors: Color[];
+    colorFormat: ColorPickerFormat;
 }
 
 class ColorPickerComponent extends React.Component<ColorPickerProps, ColorPickerState> {
 
     public static defaultProps: Partial<ColorPickerProps> = {
         alpha: 1,
+        colorFormats: ColorPickerFormats,
     };
 
     state: ColorPickerState = {
         alpha: this.props.alpha,
         modalVisible: this.props.modalVisible,
+        colorFormat: this.props.colorFormat ?? this.props.colorFormats?.[0] ?? ColorPickerFormat.HEX,
         selectedColors: this.props.selectedColors ?? [this.props.color ?? ColorHelper.hexToColor("#000000")]
     };
 
@@ -90,6 +105,7 @@ class ColorPickerComponent extends React.Component<ColorPickerProps, ColorPicker
         super(props);
 
         this.toggle = this.toggle.bind(this);
+        this.cycleColorFormat = this.cycleColorFormat.bind(this);
         this.toggleMapComponent = this.toggleMapComponent.bind(this);
         this.togglePalleteElement = this.togglePalleteElement.bind(this);
         this.reportOnSelectColor = this.reportOnSelectColor.bind(this);
@@ -114,6 +130,9 @@ class ColorPickerComponent extends React.Component<ColorPickerProps, ColorPicker
     componentDidUpdate(prevProps: Readonly<ColorPickerProps>, _: Readonly<ColorPickerState>) {
         if (this.props.selectedColors !== prevProps.selectedColors || this.props.color !== prevProps.color || this.props.alpha !== prevProps.alpha) {
             this.setState({ alpha: this.props.alpha, selectedColors: this.props.selectedColors ?? [this.props.color ?? ColorHelper.hexToColor("#000000")] });
+        }
+        if (this.props.colorFormat && this.props.colorFormat !== prevProps.colorFormat && this.props.colorFormat !== this.state.colorFormat) {
+            this.setState({ colorFormat: this.props.colorFormat });
         }
     }
 
@@ -150,12 +169,63 @@ class ColorPickerComponent extends React.Component<ColorPickerProps, ColorPicker
                 // TODO impl.
                 break;
             case ColorPickerLayoutElement.ColorFormatDropdownElement:
-                // TODO impl.
+                this.cycleColorFormat(1);
                 break;
             case ColorPickerLayoutElement.ClearTransparentColorElement:
                 // TODO impl.
                 break;
         }
+    }
+
+    cycleColorFormat(step: number = 1) {
+        const formats = this.props.colorFormats?.length ? this.props.colorFormats : ColorPickerFormats;
+        const index = formats.indexOf(this.state.colorFormat);
+        const colorFormat = formats[(index + step + formats.length) % formats.length];
+        this.setState({ colorFormat });
+        this.props.onColorFormatChange?.(colorFormat);
+    }
+
+    renderColorFormatFields(color: Color) {
+        const alpha = +(color.alpha ?? 1).toFixed(2);
+        const rgb = color.rgb;
+        let fields: { label: string; value: string | number; flex?: boolean; }[];
+        switch (this.state.colorFormat) {
+            case ColorPickerFormat.RGBA:
+                fields = [{ label: "R", value: rgb.r }, { label: "G", value: rgb.g }, { label: "B", value: rgb.b }, { label: "A", value: alpha }];
+                break;
+            case ColorPickerFormat.HSL: {
+                const { h, s, l } = ColorHelper.rgbToHsl(rgb);
+                fields = [{ label: "H", value: h }, { label: "S", value: `${s}%` }, { label: "L", value: `${l}%` }, { label: "A", value: alpha }];
+                break;
+            }
+            case ColorPickerFormat.CMYK: {
+                const { c, m, y, k } = ColorHelper.rgbToCmykPercent(rgb);
+                fields = [{ label: "C", value: `${c}%` }, { label: "M", value: `${m}%` }, { label: "Y", value: `${y}%` }, { label: "K", value: `${k}%` }];
+                break;
+            }
+            default:
+                fields = [{ label: "Hex", value: color.hex.slice(0, 7).toUpperCase(), flex: true }, { label: "A", value: `${Math.round(alpha * 100)}%` }];
+        }
+        const formatLabel = this.state.colorFormat.toUpperCase();
+
+        return (<div className="noseur-color-picker-format">
+            <div className="noseur-color-picker-format-fields">
+                {fields.map((field) => (<FormControl key={field.label} isFieldset className={Classname.build("noseur-color-picker-format-field", { "noseur-color-picker-format-field-flex": field.flex })}
+                    label={<span style={{ fontSize: 12 }}>{field.label}</span>}>
+                    <TextInput readOnly style={{ width: "100%", padding: "7px 5px", fontSize: 14 }} value={String(field.value)} />
+                </FormControl>))}
+            </div>
+            <button type="button" className="noseur-color-picker-format-toggle" title={formatLabel} aria-label={`Color format ${formatLabel}`}
+                onClick={() => this.cycleColorFormat(1)}
+                onKeyDown={(event) => {
+                    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                    event.preventDefault();
+                    this.cycleColorFormat(event.key === "ArrowUp" ? -1 : 1);
+                }}>
+                <span className="noseur-color-picker-format-toggle-label">{formatLabel}</span>
+                <svg viewBox="0 0 10 14" width="8" height="12" aria-hidden="true"><path d="M1 5l4-4 4 4M1 9l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            </button>
+        </div>);
     }
 
     toggleMapComponent() {
@@ -440,7 +510,10 @@ class ColorPickerComponent extends React.Component<ColorPickerProps, ColorPicker
         const selectedColor = this.state.selectedColors?.[0];
 
         return (<div style={{ display: "flex", width: "fit-content", flexDirection: "column" }}>
-            <ColorMap style={{ width: "100%" }} mapWidth={"100%"} mapHeight={150} hex={selectedColor?.hex} />
+            <ColorMap style={{ width: "100%" }} mapWidth={"100%"} mapHeight={150} hideSlider hideAlpha color={selectedColor} onSelectColor={({ color }) => {
+                color.alpha = this.state.alpha;
+                this.reportOnSelectColor(color);
+            }} />
             <ColorSlider style={{ width: "100%", margin: "5px 0px" }} orientation={Orientation.HORIZONTAL} colorGradient={ColorSliderGradient.RAINBOW_HORIZONTAL} primaryColor={selectedColor.hex} onSelectColor={async ({ color }) => {
                 color.alpha = this.state.alpha;
                 this.reportOnSelectColor(color);
@@ -448,23 +521,7 @@ class ColorPickerComponent extends React.Component<ColorPickerProps, ColorPicker
             <ColorSlider style={{ width: "100%", margin: "5px 0px" }} orientation={Orientation.HORIZONTAL} colorGradient={ColorSliderGradient.TRANSPARENT_HORIZONTAL} primaryColor={selectedColor.hex} alpha={this.props.alpha} onSelectColor={async ({ color }) => {
                 this.reportOnSelectColor({ ...this.state.selectedColors?.[0], alpha: +color.alpha.toFixed(2) });
             }} />
-            <div style={{ display: "flex", width: "100%", marginTop: 5 }}>
-                <FormControl isFieldset label={<span style={{ fontSize: 12 }}>Hex</span>}>
-                    <TextInput style={{ flex: 1, width: 60, padding: "7px 5px", fontSize: 14 }} value={selectedColor.hex} />
-                </FormControl>
-                <FormControl isFieldset label={<span style={{ fontSize: 12 }}>R</span>}>
-                    <TextInput style={{ width: 40, padding: "7px 5px", fontSize: 14 }} value={selectedColor.rgb.r} />
-                </FormControl>
-                <FormControl isFieldset label={<span style={{ fontSize: 12 }}>G</span>}>
-                    <TextInput style={{ width: 40, padding: "7px 5px", fontSize: 14 }} value={selectedColor.rgb.g} />
-                </FormControl>
-                <FormControl isFieldset label={<span style={{ fontSize: 12 }}>B</span>}>
-                    <TextInput style={{ width: 40, padding: "7px 5px", fontSize: 14 }} value={selectedColor.rgb.b} />
-                </FormControl>
-                <FormControl isFieldset label={<span style={{ fontSize: 12 }}>A</span>}>
-                    <TextInput style={{ width: 40, padding: "7px 5px", fontSize: 14 }} value={selectedColor.alpha} />
-                </FormControl>
-            </div>
+            {this.renderColorFormatFields(selectedColor)}
             <ColorPalette style={{ width: "100%", marginTop: 10 }} grid={10} gtcSize={"1fr"} row={4} size={20} gap={3} palette={"Default"} attrsRelay={{ tile: { style: { borderRadius: 2 } } }} onSelectColor={({ color }) => {
                 color.alpha = this.state.alpha;
                 this.reportOnSelectColor(color);

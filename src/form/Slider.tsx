@@ -136,10 +136,10 @@ class SliderComponent extends React.Component<SliderProps, SliderState> {
         const value = evt![this.props.orientation === Orientation.HORIZONTAL ? "left" : "top"] - (compoundLeftOrTop ?? 0);
         const percentageValue = Math.min(100, ObjectHelper.round((value / (compoundWidthOrHeight ?? 1)) * 100));
         const finalValue = (this.props.inverse && values.length === 1 ? (100 - percentageValue) : percentageValue);
-        if (values[index] === value) return;
+        if (values[index] === finalValue) return;
         values[index] = finalValue;
         (async () => {
-            (evt?.event.target as any).style[this.props.orientation === Orientation.HORIZONTAL ? "left" : "top"] = `${percentageValue}%`;
+            (evt?.target as any).style[this.props.orientation === Orientation.HORIZONTAL ? "left" : "top"] = `${percentageValue}%`;
             this.props.onChange && this.props.onChange({ values: values, value: (values ? values[0] : 0) } as any);
             this.updateRange();
         }).bind(this)();
@@ -166,7 +166,7 @@ class SliderComponent extends React.Component<SliderProps, SliderState> {
 
     renderHandle(index: number, value: number) {
         const finalValue = (this.props.inverse ? (100 - value) : value);
-        const key = `${index}|__|${DOMHelper.uniqueElementId("slider")}`;
+        const key = `${index}|__|handle`;
         const props: any = {
             style: {
                 ...(this.props.attrsRelay?.handle?.style ?? {}),
@@ -204,7 +204,11 @@ class SliderComponent extends React.Component<SliderProps, SliderState> {
 
         return (<div ref={ref} className={className} id={this.props.id} style={this.props.style} key={this.props.key}>
             {range}
-            <DragSensor direction={this.props.orientation === Orientation.HORIZONTAL ? Direction.EAST_WEST : Direction.NORTH_SOUTH} draggable={this.props.draggable} singleton boundToParent {...this.props.attrsRelay?.dragSensorProps} onDragEvent={this.onHandleDrag}>
+            <DragSensor direction={this.props.orientation === Orientation.HORIZONTAL ? Direction.EAST_WEST : Direction.NORTH_SOUTH} draggable={this.props.draggable} singleton boundToParent {...this.props.attrsRelay?.dragSensorProps} onDragEvent={this.onHandleDrag}
+                onDragEventStart={(evt?: DragSensorEvent) => {
+                    if (this.compoundRef) this.compoundRefRect = DOMHelper.getElementRectWithOffset(this.compoundRef);
+                    this.props.attrsRelay?.dragSensorProps?.onDragEventStart?.(evt);
+                }}>
                 {handles}
             </DragSensor>
         </div>);

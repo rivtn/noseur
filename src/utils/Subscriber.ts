@@ -25,7 +25,7 @@ export const Subscriber = {
 
     report(key: string, ...data: any) {
         if (!(key in Subscriber.__subscriptions)) return;
-        Subscriber.__subscriptions[key].forEach(subscription => subscription(...data));
+        Subscriber.__subscriptions[key].slice().forEach(subscription => subscription(...data));
     },
 
     subscriptions: (key?: string) => key ? Subscriber.__subscriptions[key] : Subscriber.__subscriptions,

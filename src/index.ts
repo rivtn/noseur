@@ -21,6 +21,7 @@ export * from "./utils/DateHelper";
 export * from "./utils/Subscriber";
 export * from "./utils/InputHelper";
 export * from "./utils/ColorHelper";
+export * from "./utils/MarkdownHelper";
 export * from "./utils/TypeChecker";
 export * from "./utils/ObjectHelper";
 export * from "./utils/StringHelper";
@@ -28,9 +29,11 @@ export * from "./utils/StringHelper";
 // compose
 export * from "./compose/overlay/Alert";
 export * from "./compose/form/FormGroup";
+export * from "./compose/exotic/RichText";
 export * from "./compose/form/FormControl";
 export * from "./compose/exotic/ColorSlider";
 export * from "./compose/exotic/ColorPicker";
+export * from "./compose/exotic/CropImage";
 export * from "./compose/form/DateTimeInput";
 export * from "./compose/form/DateTimePicker";
 export * from "./compose/form/ComposedPassword";
@@ -51,6 +54,8 @@ export * from "./form/Button";
 export * from "./form/Slider";
 export * from "./form/ColorMap";
 export * from "./form/Checkbox";
+export * from "./form/Chips";
+export * from "./form/Toggle";
 export * from "./form/Dropdown";
 export * from "./form/Calendar";
 export * from "./form/FileInput";
@@ -85,6 +90,7 @@ export * from "./sensor/ResizeSensor";
 export * from "./sensor/ViewportSensor";
 
 // hooks
+export * from "./hooks/useStyles";
 export * from "./hooks/useSubscription";
 export * from "./hooks/useSearchParams";
 export * from "./hooks/useScreenDimension";

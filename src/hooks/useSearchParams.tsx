@@ -3,7 +3,6 @@ import React from "react";
 import { NoseurObject } from "../constants/Types";
 import * as ReactRouterDom from "react-router-dom";
 import { DOMHelper, URLSearchParamsValue } from "../utils/DOMUtils";
-import { FunctionStackManager } from "../utils/FunctionStackManager";
 
 type ActionMapper<T> = {
     [K in keyof T & string]: T[K];
@@ -23,11 +22,15 @@ export interface UseSearchParamsOptions<T> {
 export function useSearchParams<T extends Record<string, URLSearchParamsValue>>(options?: UseSearchParamsOptions<T>) {
 
     const actionMapper = {} as any;
-    const [functionStackManager, _] = React.useState(new FunctionStackManager());
+    const pendingCallbacks = React.useRef<{ values: NoseurObject<URLSearchParamsValue>; cb: Function; }[]>([]);
     const [searchParams, setSearchParams] = ReactRouterDom.useSearchParams(options?.defaultInit);
 
     React.useEffect(() => {
-        functionStackManager.popSmoke("USE_SEARCH_PARAMS_CB");
+        if (!pendingCallbacks.current.length) return;
+        const ready = pendingCallbacks.current.filter((pending) => DOMHelper.searchParamsMatch(searchParams, pending.values));
+        if (!ready.length) return;
+        pendingCallbacks.current = pendingCallbacks.current.filter((pending) => !ready.includes(pending));
+        ready.forEach((pending) => pending.cb());
     }, [searchParams]);
 
     if (options?.params) {
@@ -38,13 +41,11 @@ export function useSearchParams<T extends Record<string, URLSearchParamsValue>>(
             const clearerName = `clear${key.charAt(0).toUpperCase()}${key.slice(1)}`;
             actionMapper[setterName] = ((newVal: T[typeof key] | undefined, cb?: Function) => {
                 actionMapper[key] = newVal;
-                if (cb) functionStackManager.register("USE_SEARCH_PARAMS_CB", cb);
-                updateSearchParam(key, newVal);
+                updateSearchParam(key, newVal, cb);
             }).bind(searchParams);
             actionMapper[clearerName] = ((cb?: Function) => {
                 delete actionMapper[key];
-                if (cb) functionStackManager.register("USE_SEARCH_PARAMS_CB", cb);
-                deleteSearchParam(key);
+                deleteSearchParam(key, cb);
             }).bind(searchParams);
         });
     };
@@ -60,15 +61,22 @@ export function useSearchParams<T extends Record<string, URLSearchParamsValue>>(
     };
 
     function deleteSearchParam(key: string, cb?: Function) {
-        DOMHelper.updateSearchParam(setSearchParams, key, undefined, cb);
+        updateSearchParams({ [key]: undefined }, cb);
     }
 
     function updateSearchParam(key: string, value: URLSearchParamsValue, cb?: Function) {
-        DOMHelper.updateSearchParam(setSearchParams, key, value, cb);
+        updateSearchParams({ [key]: value }, cb);
     }
 
     function updateSearchParams(values: NoseurObject<URLSearchParamsValue>, cb?: Function) {
-        DOMHelper.updateSearchParams(setSearchParams, values, cb);
+        const alreadyApplied = DOMHelper.searchParamsMatch(searchParams, values);
+        DOMHelper.updateSearchParams(setSearchParams, values);
+        if (!cb) return;
+        if (alreadyApplied) {
+            cb();
+            return;
+        }
+        pendingCallbacks.current.push({ values, cb });
     }
 
 }

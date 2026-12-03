@@ -8,6 +8,8 @@ import {
     Checkbox, Alignment, ProgressBar, ProgressBarMode, NoseurNummber, FormControl, Paginator, FileInputManageRef, Messages, MessagesManageRef, ToastManageRef, Toast, Toaster, Transition, Panel, PanelManageRef, Accordion, AccordionTab, AccordionManageRef, TabPane, TabPanel, TabPaneManageRef,
     Popover, Portal, Table, Column, PaginatorPageChangeOption, SortMode, Chart, ChartType, AlertDialog, AlertPopover, ViewportSensor, Orientation, List, InputManageRef, FileInput, FileInputMode, DateTimePicker, Weekday, DateTimePickerSelectionMode, TimePicker, DatePicker, DateTimePickerLayoutElement, DateTimePickerLayout, DateTimePickerMode, ComponentRenderType, Position, ScrollPanel, MessageSpinnerIcons, PaginatorProps,
     ColorPalette,
+    RichText,
+    RichTextManageRef,
     ColorMap,
     DragSensor,
     DOMHelper,
@@ -22,6 +24,11 @@ import {
     GridView,
     DialogProps,
     ColorHelper,
+    Chips,
+    ChipsManageRef,
+    ChipsScrollMode,
+    Toggle,
+    ToggleSize,
 } from "@rivtn/noseur";
 
 function App() {
@@ -76,6 +83,84 @@ function App() {
     function render() {
         return (
             <div className="Apps" style={{ background: "white" }}>
+                <div style={{ margin: 30, maxWidth: 560, display: "flex", flexDirection: "column", gap: 18 }}>
+                    <h4 style={{ margin: 0 }}>Chips</h4>
+                    <span>Plain chips</span>
+                    <Chips defaultValue={["React", "TypeScript", { label: "Pinned", value: "pinned", removable: false }]}
+                        onRemove={(chip) => console.log("removed", chip)} />
+                    <span>Input frame (Enter, comma, paste or blur to add; Backspace removes)</span>
+                    <Chips inputFrame fill scheme={Scheme.PRIMARY} placeholder="Add a tag…" defaultValue={["design", "frontend"]}
+                        manageRef={(e: ChipsManageRef | null) => refs.current["chips-input"] = e}
+                        onValueChange={(value) => console.log("chips", value)} />
+                    <div style={{ display: "flex", gap: 8 }}>
+                        <Button text="Add 'urgent'" onClick={() => refs.current["chips-input"]?.add("urgent")} />
+                        <Button text="Clear" onClick={() => refs.current["chips-input"]?.clear()} />
+                        <Button text="Log value" onClick={() => console.log(refs.current["chips-input"]?.value())} />
+                    </div>
+                    <span>Horizontal scroll (max 12)</span>
+                    <Chips inputFrame fill scroll={ChipsScrollMode.HORIZONTAL} max={12} placeholder="Add…"
+                        defaultValue={["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota"]} />
+                    <span>Vertical scroll</span>
+                    <Chips inputFrame fill scroll={ChipsScrollMode.VERTICAL} maxHeight={70} scheme={Scheme.SUCCESS}
+                        defaultValue={["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]} />
+                    <span>Function template</span>
+                    <Chips inputFrame fill placeholder="Add a user…" defaultValue={["ada", "linus", "grace"]}
+                        chipTemplate={(chip, options) => (<span className={options.className} style={{ ...options.style, paddingLeft: 3 }} tabIndex={0}
+                            onKeyDown={options.onKeyDown} onClick={options.onClick}>
+                            <span style={{ width: 20, height: 20, borderRadius: "50%", background: "#1a73e8", color: "white", fontSize: 11, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                                {String(options.label).charAt(0).toUpperCase()}
+                            </span>
+                            @{options.label}
+                            {options.removeElement}
+                        </span>)} />
+                    <span>Element template</span>
+                    <Chips defaultValue={["bug", "help wanted"]} chipTemplate={<span style={{ borderRadius: 4, background: "#fde7e9", color: "#b3261e" }} />} />
+                    <span>Read only</span>
+                    <Chips inputFrame readOnly defaultValue={["locked", "values"]} />
+
+                    <h4 style={{ margin: "20px 0px 0px" }}>Toggle</h4>
+                    <Toggle label="Wi-Fi" defaultChecked onToggleChange={(e) => console.log("wifi", e.checked)} />
+                    <div style={{ display: "flex", gap: 20, alignItems: "center" }}>
+                        <Toggle size={ToggleSize.SMALL} label="Small" />
+                        <Toggle size={ToggleSize.MEDIUM} label="Medium" defaultChecked />
+                        <Toggle size={ToggleSize.LARGE} label="Large" defaultChecked />
+                    </div>
+                    <div style={{ display: "flex", gap: 20, alignItems: "center" }}>
+                        {[Scheme.PRIMARY, Scheme.SUCCESS, Scheme.WARNING, Scheme.DANGER, Scheme.INFO].map((scheme) => (
+                            <Toggle key={scheme} scheme={scheme} defaultChecked />
+                        ))}
+                    </div>
+                    <Toggle size={ToggleSize.LARGE} onText="ON" offText="OFF" label="With track text" />
+                    <Toggle size={ToggleSize.LARGE} checkedIcon={<i className="fa fa-check" />} uncheckedIcon={<i className="fa fa-times" />} label="With thumb icons" />
+                    <Toggle label="Label on the left" alignLabel={Alignment.LEFT} />
+                    <Toggle label="Confirm before turning on" onChecked={(checked) => checked && !window.confirm("Turn on?")} />
+                    <div style={{ display: "flex", gap: 20 }}>
+                        <Toggle label="Read only" readOnly defaultChecked />
+                        <Toggle label="Disabled" disabled />
+                    </div>
+                </div>
+                <div style={{ margin: 30 }}>
+                    <Calendar height={700}
+                        defaultItems={[
+                            { title: "Standup", start: new Date(new Date().setHours(9, 0, 0, 0)), end: new Date(new Date().setHours(9, 30, 0, 0)), color: "#34a853" },
+                            { title: "Design review", start: new Date(new Date().setHours(11, 0, 0, 0)), end: new Date(new Date().setHours(12, 30, 0, 0)) },
+                            { title: "Offsite", start: new Date(), end: new Date(Date.now() + 2 * 86400000), allDay: true, color: "#ea4335" },
+                        ]}
+                        itemTemplate={(item, options) => (<div className={options.className} style={options.style} onClick={options.onClick} onKeyDown={options.onKeyDown} onPointerDown={options.onPointerDown} tabIndex={0}>
+                            {options.content}
+                        </div>)}
+                        onItemClick={(item) => console.log("item", item)}
+                        onItemChange={(item, changes) => console.log("moved", item.title, changes)}
+                        onSelectRange={(range) => {
+                            const title = window.prompt("New item title");
+                            return title ? { title, ...range } : null;
+                        }} />
+                </div>
+                <div style={{ margin: 30, maxWidth: 760 }}>
+                    <RichText placeholder="Write something…" manageRef={(e: RichTextManageRef | null) => refs.current["richtext1"] = e}
+                        defaultValue={"## Rich text\n\nType **bold**, _italic_, <u>underline</u> or paste anything.\n\n- one\n- two"} />
+                    <Button text="Log markdown" style={{ marginTop: 10 }} onClick={() => console.log(refs.current["richtext1"]?.getValue())} />
+                </div>
                 {/* <div style={{ margin: 30 }}>
                     <GridView column={2} gap={1}>
                         <div style={{ width: "100%", height: 10, background: "red" }}>
@@ -212,7 +297,7 @@ function App() {
                     <br /><br />
                     <br /><br />
                     <Button text="Popover ColorPicker" onClick={(e: any) => refs.current["popover-colorpicker1"].toggle(e)} />
-                    <ColorPicker type={ComponentRenderType.POPOVER} color={ColorHelper.hexToColor(states.csHex1)} alpha={states.csAlpha1}  manageRef={(e: any) => refs.current["popover-colorpicker1"] = e} onSelectColor={(e) => {
+                    <ColorPicker type={ComponentRenderType.POPOVER} color={ColorHelper.hexToColor(states.csHex1)} alpha={states.csAlpha1} manageRef={(e: any) => refs.current["popover-colorpicker1"] = e} onSelectColor={(e) => {
                         setStates({ ...states, csHex1: e.color.hex, csAlpha1: e.color.alpha, });
                         console.log("HEREE", e.color);
                     }} />
@@ -223,7 +308,7 @@ function App() {
                     }} />
 
                     {/* <div style={{ display: "flex", border: "1px solid red", width: "fit-content", flexDirection: "column" }}>
-                        <ColorMap style={{ width: "100%" }} mapWidth={"100%"} mapHeight={150} hex={states.csHex1} />
+                        <ColorMap style={{ width: "100%" }} mapWidth={"100%"} mapHeight={150} hideSlider hideAlpha hex={states.csHex1} onSelectColor={({ color }) => setStates({ ...states, csHex1: color.hex })} />
                         <ColorSlider style={{ width: "100%", margin: "5px 0px" }} orientation={Orientation.HORIZONTAL} colorGradient={ColorSliderGradient.RAINBOW_HORIZONTAL} onSelectColor={async ({ color }) => {
                             setStates({ ...states, csHex1: color.hex, });
                         }} />
@@ -1488,6 +1573,14 @@ function App() {
                     <FileInput control="Select" mode={FileInputMode.PREVIEW} scheme={Scheme.SUCCESS} orientation={Orientation.HORIZONTAL} multiple />
                     <br />
                     <FileInput stickyPreview rounded control={<i className='fa fa-pen' />} attrsRelay={{ control: { style: { borderRadius: "50%" }, alignment: Alignment.BOTTOM_RIGHT } }} mode={FileInputMode.PREVIEW} scheme={Scheme.SUCCESS} orientation={Orientation.HORIZONTAL} />
+                    
+                    <span style={{ marginTop: 20 }}>Dimensioned FileInput</span>
+                    <FileInput accepts="image/*" mode={FileInputMode.PREVIEW} scheme={Scheme.PRIMARY} dimension={{ width: 400, height: 400 }}
+                        cropImageProps={{ circular: true, outputType: "image/webp" }}
+                        onCropImage={(original: File, cropped?: File) => console.log("cropped", original.name, "->", cropped)}
+                        onCropCancel={(file: File) => console.log("crop cancelled", file.name)} />
+                    <FileInput accepts="image/*" multiple concatNewFile mode={FileInputMode.PREVIEW} scheme={Scheme.WARNING} orientation={Orientation.HORIZONTAL}
+                        dimension={{ width: 1280, height: 720 }} keepUncroppedFile cropImageProps={{ frameSize: 480, maxZoom: 6 }} />
                     <br />
                     <FileInput mode={FileInputMode.PREVIEW} scheme={Scheme.PRIMARY} orientation={Orientation.HORIZONTAL} maxFileSize={2000000}
                         itemTemplate={(options) => (<div key={options.index} style={{ position: "relative", width: 200, height: 200 }}>

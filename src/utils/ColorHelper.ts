@@ -41,6 +41,24 @@ export const ColorHelper = {
         return { c: (c * 1000), m: (m * 1000), y: (y * 1000), k: (k * 1000) };
     },
 
+    rgbToHsl(rgb: { r: number; g: number; b: number; }): { h: number; s: number; l: number; } {
+        const r = rgb.r / 255, g = rgb.g / 255, b = rgb.b / 255;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        const l = (max + min) / 2;
+        const d = max - min;
+        if (!d) return { h: 0, s: 0, l: Math.round(l * 100) };
+        const s = d / (1 - Math.abs(2 * l - 1));
+        let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+        h = Math.round(h * 60);
+        if (h < 0) h += 360;
+        return { h, s: Math.round(s * 100), l: Math.round(l * 100) };
+    },
+
+    rgbToCmykPercent(rgb: { r: number; g: number; b: number; }): { c: number; m: number; y: number; k: number; } {
+        const { c, m, y, k } = ColorHelper.rgbToCmyk(rgb);
+        return { c: Math.round(c / 10), m: Math.round(m / 10), y: Math.round(y / 10), k: Math.round(k / 10) };
+    },
+
     hexToColor(hex?: string) {
         if (!hex) return undefined;
         const { r, g, b, a } = ColorHelper.hexToRgba(hex);

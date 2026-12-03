@@ -6,7 +6,6 @@ import { TypeChecker } from "../utils/TypeChecker";
 import { ObjectHelper } from "../utils/ObjectHelper";
 import { ComponentBaseProps } from "../core/ComponentBaseProps";
 import { Bound, Ceiling, Direction } from "../constants/Direction";
-import { NoseurObject } from "../constants/Types";
 
 export enum DragSensorEventType {
     END = "END",
@@ -30,23 +29,28 @@ export interface DragSensorEvent {
     clientY: number;
     clientTop: number;
     clientLeft: number;
-    event: React.DragEvent<any>;
+    target: HTMLElement;
+    event: React.DragEvent<any> | PointerEvent;
 }
 
 export type DragSensorEventHandler = (event?: DragSensorEvent) => void;
 export type DragSensorEventChangeHandler = (type?: DragSensorEventType, event?: DragSensorEvent) => void;
 
 export interface DragSensorManageRef {
-
+    isDragging: () => boolean;
+    cancel: () => void;
 }
 
 export interface DragSensorProps extends ComponentBaseProps<HTMLDivElement, DragSensorManageRef> {
+    native: boolean;
     padding: number;
     ceiling: Ceiling;
     edgeOnly: boolean;
     showTrail: boolean;
     singleton: boolean;
     direction: Direction;
+    dragThreshold: number;
+    throttleToFrame: boolean;
     allowedOverflow: number;
     allowOnDragReset: boolean;
     boundToParent: boolean | Bound;
@@ -64,153 +68,331 @@ export interface DragSensorProps extends ComponentBaseProps<HTMLDivElement, Drag
 interface DragSensorState {
 }
 
-const transparentDragIcon = new Image();
-transparentDragIcon.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+interface DragSensorSession {
+    key: string;
+    frame: number;
+    startX: number;
+    startY: number;
+    started: boolean;
+    pointerId: number;
+    element: HTMLElement;
+    bodyUserSelect: string;
+    latest: PointerEvent | null;
+    parentRect: ReturnType<typeof DOMHelper.getElementRectWithOffset> | null;
+}
+
+interface DragSensorHandlers {
+    ref: (element: any) => void;
+    onDrop: (event: React.DragEvent<any>) => void;
+    onDrag: (event: React.DragEvent<any>) => void;
+    onDragEnd: (event: React.DragEvent<any>) => void;
+    onDragOver: (event: React.DragEvent<any>) => void;
+    onDragEnter: (event: React.DragEvent<any>) => void;
+    onDragLeave: (event: React.DragEvent<any>) => void;
+    onDragStart: (event: React.DragEvent<any>) => void;
+    onPointerDown: (event: React.PointerEvent<any>) => void;
+    preventNativeDrag: (event: React.DragEvent<any>) => void;
+}
+
+let transparentDragIcon: HTMLImageElement | null = null;
+
+function getTransparentDragIcon() {
+    if (!transparentDragIcon && typeof Image !== "undefined") {
+        transparentDragIcon = new Image();
+        transparentDragIcon.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    }
+    return transparentDragIcon;
+}
 
 class DragSensorComponent extends React.Component<DragSensorProps, DragSensorState> {
 
     public static defaultProps: Partial<DragSensorProps> = {
+        dragThreshold: 2,
+        throttleToFrame: true,
     };
 
     state: DragSensorState = {
     };
 
-    dragElementRefs: NoseurObject<any> = {};
+    dragElementRefs: Record<string, HTMLElement> = {};
+    externalRefs: Record<string, any> = {};
+    handlers: Record<string, DragSensorHandlers> = {};
+    session: DragSensorSession | null = null;
+    nativeFrame: number = 0;
+    nativeLatest: { key: string; event: React.DragEvent<any>; } | null = null;
+    suppressClickTimer: any = null;
 
     constructor(props: DragSensorProps) {
         super(props);
 
-        this.onDrop = this.onDrop.bind(this);
-        this.onDrag = this.onDrag.bind(this);
-        this.onDragEnd = this.onDragEnd.bind(this);
-        this.onDragExit = this.onDragExit.bind(this);
-        this.onDragOver = this.onDragOver.bind(this);
-        this.onDragEnter = this.onDragEnter.bind(this);
-        this.onDragStart = this.onDragStart.bind(this);
+        this.onPointerUp = this.onPointerUp.bind(this);
+        this.onPointerMove = this.onPointerMove.bind(this);
+        this.onWindowScroll = this.onWindowScroll.bind(this);
+        this.flushPointerFrame = this.flushPointerFrame.bind(this);
+        this.flushNativeFrame = this.flushNativeFrame.bind(this);
+        this.suppressClick = this.suppressClick.bind(this);
     }
 
-    onDragStart(key: string, event: React.DragEvent<any>) {
-        this.props.onDragStart && this.props.onDragStart(event);
-        if (!this.dragElementRefs || !(key in this.dragElementRefs)) return;
-        const element = this.dragElementRefs[key];
-        if (!this.props.showTrail) {
-            event.dataTransfer.setDragImage(transparentDragIcon, 0, 0);
+    componentDidMount() {
+        ObjectHelper.resolveManageRef(this, {
+            isDragging: () => !!this.session?.started,
+            cancel: () => this.endSession(null),
+        });
+    }
+
+    componentWillUnmount() {
+        this.endSession(null);
+        if (this.nativeFrame) cancelAnimationFrame(this.nativeFrame);
+        clearTimeout(this.suppressClickTimer);
+        window.removeEventListener("click", this.suppressClick, true);
+        ObjectHelper.resolveManageRef(this, null);
+    }
+
+    buildSensorEvent(key: string, element: HTMLElement, event: { clientX: number; clientY: number; }, parentRect?: DragSensorSession["parentRect"]): DragSensorEvent {
+        const positions = DOMHelper.elementRelativeAndAbsolutePositions(element, event, this.props.boundToParent, this.props.allowedOverflow, this.props.direction, this.props.ceiling, parentRect ?? undefined);
+        return { ...positions, event: event as any, key, target: element };
+    }
+
+    emit(type: DragSensorEventType, evt: DragSensorEvent) {
+        this.props.onDragEventChange?.(type, evt);
+        switch (type) {
+            case DragSensorEventType.START: this.props.onDragEventStart?.(evt); break;
+            case DragSensorEventType.DRAG: this.props.onDragEvent?.(evt); break;
+            case DragSensorEventType.END: this.props.onDragEventEnd?.(evt); break;
+            case DragSensorEventType.DROP: this.props.onDragEventDrop?.(evt); break;
+            case DragSensorEventType.EXIT: this.props.onDragEventExit?.(evt); break;
+            case DragSensorEventType.ENTER: this.props.onDragEventEnter?.(evt); break;
+            case DragSensorEventType.DRAG_OVER: this.props.onDragEventDragOver?.(evt); break;
         }
-        const evt = { ...DOMHelper.elementRelativeAndAbsolutePositions(element, event, this.props.boundToParent, this.props.allowedOverflow, this.props.direction, this.props.ceiling), event, key };
-        this.props.onDragEventChange && this.props.onDragEventChange(DragSensorEventType.START, evt);
-        this.props.onDragEventStart && this.props.onDragEventStart(evt);
     }
 
-    onDragEnd(key: string, event: React.DragEvent<any>) {
-        this.props.onDragEnd && this.props.onDragEnd(event);
-        if (!this.dragElementRefs || !(key in this.dragElementRefs)) return;
+    parentRectOf(element: HTMLElement) {
+        const parent = DOMHelper.elementParent(element) as Element | null;
+        return parent && (parent as any).getBoundingClientRect ? DOMHelper.getElementRectWithOffset(parent) : null;
+    }
+
+    onPointerDown(key: string, event: React.PointerEvent<any>) {
+        if (this.props.native || this.props.disabled || this.session) return;
+        if (event.pointerType === "mouse" && event.button !== 0) return;
         const element = this.dragElementRefs[key];
-        const evt = { ...DOMHelper.elementRelativeAndAbsolutePositions(element, event, this.props.boundToParent, this.props.allowedOverflow, this.props.direction, this.props.ceiling), event, key };
-        this.props.onDragEventChange && this.props.onDragEventChange(DragSensorEventType.START, evt);
-        this.props.onDragEventEnd && this.props.onDragEventEnd(evt);
-    }
-
-    onDragEnter(key: string, event: React.DragEvent<any>) {
-        this.props.onDragEnter && this.props.onDragEnter(event);
-        if (!this.dragElementRefs || !(key in this.dragElementRefs)) return;
-        const element = this.dragElementRefs[key];
-        const evt = { ...DOMHelper.elementRelativeAndAbsolutePositions(element, event, this.props.boundToParent, this.props.allowedOverflow, this.props.direction, this.props.ceiling), event, key };
-        this.props.onDragEventChange && this.props.onDragEventChange(DragSensorEventType.ENTER, evt);
-        this.props.onDragEventEnter && this.props.onDragEventEnter(evt);
-    }
-
-    onDragExit(key: string, event: React.DragEvent<any>) {
-        this.props.onDragExit && this.props.onDragExit(event);
-        if (!this.dragElementRefs || !(key in this.dragElementRefs)) return;
-        const element = this.dragElementRefs[key];
-        const evt = { ...DOMHelper.elementRelativeAndAbsolutePositions(element, event, this.props.boundToParent, this.props.allowedOverflow, this.props.direction, this.props.ceiling), event, key };
-        this.props.onDragEventChange && this.props.onDragEventChange(DragSensorEventType.EXIT, evt);
-        this.props.onDragEventExit && this.props.onDragEventExit(evt);
-    }
-
-    onDrop(key: string, event: React.DragEvent<any>) {
-        this.props.onDrop && this.props.onDrop(event);
-        if (!this.dragElementRefs || !(key in this.dragElementRefs)) return;
-        const element = this.dragElementRefs[key];
-        const evt = { ...DOMHelper.elementRelativeAndAbsolutePositions(element, event, this.props.boundToParent, this.props.allowedOverflow, this.props.direction, this.props.ceiling), event, key };
-        this.props.onDragEventChange && this.props.onDragEventChange(DragSensorEventType.DROP, evt);
-        this.props.onDragEventDrop && this.props.onDragEventDrop(evt);
-    }
-
-    onDragOver(key: string, event: React.DragEvent<any>) {
-        this.props.onDragOver && this.props.onDragOver(event);
-        if (!!this.props.onDrop || !!this.props.onDragEventDrop) event.preventDefault();
-        if (!this.dragElementRefs || !(key in this.dragElementRefs)) return;
-        const element = this.dragElementRefs[key];
-        const evt = { ...DOMHelper.elementRelativeAndAbsolutePositions(element, event, this.props.boundToParent, this.props.allowedOverflow, this.props.direction, this.props.ceiling), event, key };
-        this.props.onDragEventChange && this.props.onDragEventChange(DragSensorEventType.DRAG_OVER, evt);
-        this.props.onDragEventDragOver && this.props.onDragEventDragOver(evt);
-    }
-
-    onDrag(key: string, event: React.DragEvent<any>) {
-        if (!this.props.allowOnDragReset && event.clientX === 0 && event.clientY === 0) return;
-        this.props.onDrag && this.props.onDrag(event);
-        if (!this.dragElementRefs || !(key in this.dragElementRefs)) return;
-        const element = this.dragElementRefs[key];
-        const evt = { ...DOMHelper.elementRelativeAndAbsolutePositions(element, event, this.props.boundToParent, this.props.allowedOverflow, this.props.direction, this.props.ceiling), event, key };
-        this.props.onDragEventChange && this.props.onDragEventChange(DragSensorEventType.DRAG, evt);
-        this.props.onDragEvent && this.props.onDragEvent(evt);
-    }
-
-    buildEventProps(key: string, existingRef: any) {
-        const ref = (r: any) => {
-            ObjectHelper.resolveRef(existingRef, r);
-            if (!key) {
-                delete this.dragElementRefs[key];
-                return;
-            }
-            this.dragElementRefs[key] = r;
+        if (!element) return;
+        this.session = {
+            key,
+            element,
+            frame: 0,
+            latest: null,
+            started: false,
+            parentRect: null,
+            bodyUserSelect: "",
+            startX: event.clientX,
+            startY: event.clientY,
+            pointerId: event.pointerId,
         };
-        const onDrop = (e: React.DragEvent<any>) => this.onDrop(key, e);
-        const onDrag = (e: React.DragEvent<any>) => this.onDrag(key, e);
-        const onDragEnd = (e: React.DragEvent<any>) => this.onDragEnd(key, e);
-        const onDragOver = (e: React.DragEvent<any>) => this.onDragOver(key, e);
-        const onDragEnter = (e: React.DragEvent<any>) => this.onDragEnter(key, e);
-        const onDragStart = (e: React.DragEvent<any>) => this.onDragStart(key, e);
-        const eventProps = {
-            ref,
-            onDrag,
-            onDrop,
-            onDragEnd,
-            onDragOver,
-            onDragEnter,
-            onDragStart,
-            draggable: this.props.draggable,
+        try { element.setPointerCapture(event.pointerId); } catch { }
+        window.addEventListener("pointermove", this.onPointerMove, { passive: true });
+        window.addEventListener("pointerup", this.onPointerUp);
+        window.addEventListener("pointercancel", this.onPointerUp);
+    }
+
+    onPointerMove(event: PointerEvent) {
+        const session = this.session;
+        if (!session || event.pointerId !== session.pointerId) return;
+        if (!session.started) {
+            const distance = Math.abs(event.clientX - session.startX) + Math.abs(event.clientY - session.startY);
+            if (distance < (this.props.dragThreshold ?? 0)) return;
+            session.started = true;
+            session.parentRect = this.parentRectOf(session.element);
+            session.bodyUserSelect = document.body.style.userSelect;
+            document.body.style.userSelect = "none";
+            window.addEventListener("scroll", this.onWindowScroll, { passive: true, capture: true });
+            this.emit(DragSensorEventType.START, this.buildSensorEvent(session.key, session.element, event, session.parentRect));
+        }
+        session.latest = event;
+        if (!this.props.throttleToFrame) {
+            this.flushPointerFrame();
+            return;
+        }
+        if (!session.frame) session.frame = requestAnimationFrame(this.flushPointerFrame);
+    }
+
+    flushPointerFrame() {
+        const session = this.session;
+        if (!session) return;
+        session.frame = 0;
+        const latest = session.latest;
+        if (!latest) return;
+        session.latest = null;
+        this.emit(DragSensorEventType.DRAG, this.buildSensorEvent(session.key, session.element, latest, session.parentRect));
+    }
+
+    onWindowScroll() {
+        if (this.session) this.session.parentRect = this.parentRectOf(this.session.element);
+    }
+
+    onPointerUp(event: PointerEvent) {
+        if (!this.session || event.pointerId !== this.session.pointerId) return;
+        this.endSession(event);
+    }
+
+    endSession(event: PointerEvent | null) {
+        const session = this.session;
+        if (!session) return;
+        window.removeEventListener("pointermove", this.onPointerMove);
+        window.removeEventListener("pointerup", this.onPointerUp);
+        window.removeEventListener("pointercancel", this.onPointerUp);
+        window.removeEventListener("scroll", this.onWindowScroll, true);
+        if (session.frame) cancelAnimationFrame(session.frame);
+        if (session.started && session.latest) {
+            session.frame = 0;
+            this.flushPointerFrame();
+        }
+        try { session.element.releasePointerCapture(session.pointerId); } catch { }
+        this.session = null;
+        if (!session.started) return;
+        document.body.style.userSelect = session.bodyUserSelect;
+        if (!event) return;
+        window.addEventListener("click", this.suppressClick, true);
+        clearTimeout(this.suppressClickTimer);
+        this.suppressClickTimer = setTimeout(() => window.removeEventListener("click", this.suppressClick, true), 0);
+        this.emit(DragSensorEventType.END, this.buildSensorEvent(session.key, session.element, event, session.parentRect));
+    }
+
+    suppressClick(event: MouseEvent) {
+        event.stopPropagation();
+        event.preventDefault();
+        window.removeEventListener("click", this.suppressClick, true);
+    }
+
+    nativeEvent(type: DragSensorEventType, key: string, event: React.DragEvent<any>) {
+        const element = this.dragElementRefs[key];
+        if (!element) return;
+        this.emit(type, this.buildSensorEvent(key, element, event, this.session?.parentRect));
+    }
+
+    flushNativeFrame() {
+        this.nativeFrame = 0;
+        const latest = this.nativeLatest;
+        this.nativeLatest = null;
+        if (latest) this.nativeEvent(DragSensorEventType.DRAG, latest.key, latest.event);
+    }
+
+    getHandlers(key: string): DragSensorHandlers {
+        const existing = this.handlers[key];
+        if (existing) return existing;
+        const handlers: DragSensorHandlers = {
+            ref: (element: any) => {
+                ObjectHelper.resolveRef(this.externalRefs[key], element, true);
+                if (!element) {
+                    delete this.dragElementRefs[key];
+                    return;
+                }
+                this.dragElementRefs[key] = element;
+            },
+            onPointerDown: (event) => this.onPointerDown(key, event),
+            preventNativeDrag: (event) => event.preventDefault(),
+            onDragStart: (event) => {
+                this.props.onDragStart?.(event);
+                const element = this.dragElementRefs[key];
+                if (!element) return;
+                const icon = getTransparentDragIcon();
+                if (!this.props.showTrail && icon) event.dataTransfer.setDragImage(icon, 0, 0);
+                this.session = null;
+                this.nativeEvent(DragSensorEventType.START, key, event);
+            },
+            onDrag: (event) => {
+                if (!this.props.allowOnDragReset && event.clientX === 0 && event.clientY === 0) return;
+                this.props.onDrag?.(event);
+                if (!this.props.throttleToFrame) {
+                    this.nativeEvent(DragSensorEventType.DRAG, key, event);
+                    return;
+                }
+                event.persist?.();
+                this.nativeLatest = { key, event };
+                if (!this.nativeFrame) this.nativeFrame = requestAnimationFrame(this.flushNativeFrame);
+            },
+            onDragEnd: (event) => {
+                this.props.onDragEnd?.(event);
+                if (this.nativeFrame) cancelAnimationFrame(this.nativeFrame);
+                this.flushNativeFrame();
+                this.nativeEvent(DragSensorEventType.END, key, event);
+            },
+            onDragEnter: (event) => {
+                this.props.onDragEnter?.(event);
+                this.nativeEvent(DragSensorEventType.ENTER, key, event);
+            },
+            onDragLeave: (event) => {
+                this.props.onDragLeave?.(event);
+                this.nativeEvent(DragSensorEventType.EXIT, key, event);
+            },
+            onDragOver: (event) => {
+                this.props.onDragOver?.(event);
+                if (!!this.props.onDrop || !!this.props.onDragEventDrop) event.preventDefault();
+                if (!!this.props.onDragEventDragOver || !!this.props.onDragEventChange) this.nativeEvent(DragSensorEventType.DRAG_OVER, key, event);
+            },
+            onDrop: (event) => {
+                this.props.onDrop?.(event);
+                this.nativeEvent(DragSensorEventType.DROP, key, event);
+            },
         };
-        return eventProps;
+        this.handlers[key] = handlers;
+        return handlers;
+    }
+
+    buildEventProps(key: string, existingRef: any, childProps: any = {}) {
+        this.externalRefs[key] = existingRef;
+        const handlers = this.getHandlers(key);
+        const enabled = !this.props.disabled && !!(this.props.draggable ?? childProps.draggable);
+        const dropProps = {
+            onDrop: handlers.onDrop,
+            onDragOver: handlers.onDragOver,
+            onDragEnter: handlers.onDragEnter,
+            onDragLeave: handlers.onDragLeave,
+        };
+        if (this.props.native) {
+            return {
+                ...dropProps,
+                ref: handlers.ref,
+                onDrag: handlers.onDrag,
+                draggable: enabled,
+                onDragEnd: handlers.onDragEnd,
+                onDragStart: handlers.onDragStart,
+            };
+        }
+        return {
+            ...dropProps,
+            ref: handlers.ref,
+            draggable: false,
+            onDragStart: handlers.preventNativeDrag,
+            onPointerDown: enabled ? (event: React.PointerEvent<any>) => {
+                childProps.onPointerDown?.(event);
+                if (!event.defaultPrevented) handlers.onPointerDown(event);
+            } : childProps.onPointerDown,
+            style: enabled ? { ...(childProps.style ?? {}), touchAction: "none" } : childProps.style,
+        };
     }
 
     render() {
+        if (this.props.singleton) {
+            if (!this.props.children) return null;
+            const children: React.ReactNode[] = TypeChecker.isArray(this.props.children) ? (this.props.children as any) : [this.props.children];
+
+            return (<>{children.map((child: React.ReactNode | undefined, index: number) => {
+                if (child === null || child === undefined || child === false) return undefined;
+                const element = (BoolHelper.equalsAny(typeof child, ["string", "number", "boolean"]) ? <span>{child}</span> : child) as React.ReactElement<any>;
+                const key = String(TypeChecker.isObject(child) && (child as any).key !== null && (child as any).key !== undefined ? (child as any).key : `__drag_sensor_${index}`);
+                const ref = (element as any).props?.ref ?? (element as any).ref;
+                return React.cloneElement(element, { key, ...this.buildEventProps(key, ref, element.props ?? {}) });
+            })}</>);
+        }
+
+        const key = (this.props.key ?? "__primary__") as string;
         const style: React.CSSProperties = {
             width: "fit-content",
             ...(this.props.style ?? {}),
         };
+        const eventProps = this.buildEventProps(key, this.props.forwardRef, { style, draggable: this.props.draggable });
 
-        if (this.props.singleton) {
-            if (!this.props.children) return;
-            let children: (React.ReactNode)[] = [];
-            if (!TypeChecker.isArray(this.props.children)) children.push(this.props.children);
-            else children = children.concat(this.props.children);
-
-            return (<>{children.map((child: React.ReactNode | undefined) => {
-                let ref = (TypeChecker.isObject(child) ? (child as any)?.ref : undefined);
-                let key = (TypeChecker.isObject(child) ? (child as any)?.key : undefined) ?? DOMHelper.uniqueElementId("drag-sensor");
-                return (!child
-                    ? undefined
-                    : React.cloneElement((BoolHelper.equalsAny(typeof child, ["string", "number", "boolean"])
-                        ? <span>{child}</span>
-                        : child as any),
-                        this.buildEventProps(key, ref)))
-            })}</>)
-
-        }
-
-        return (<div id={this.props.id} key={this.props.key} className={this.props.className} style={style} {...this.buildEventProps((this.props.key ?? "__primary__") as string, this.props.forwardRef)}>
+        return (<div id={this.props.id} key={this.props.key} className={this.props.className} {...eventProps} style={(eventProps as any).style ?? style}>
             {this.props.children}
         </div>);
     };
